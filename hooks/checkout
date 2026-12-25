@@ -75,6 +75,20 @@ add_ssh_host() {
   fi
 }
 
+# True when any configured repository or mirror URL uses SSH
+# (ssh://... or scp-like user@host:path).
+needs_ssh_host_keys() {
+  local var url
+  for var in $(compgen -v BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_); do
+    [[ "$var" =~ ^BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_[0-9]+(_URL|_MIRROR_URL)?$ ]] || continue
+    url="${!var}"
+    if [[ "$url" == ssh://* || "$url" =~ ^[^/]+@[^/]+: ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 normalize_repo_url() {
   local url="$1"
   url="${url%.git}"
@@ -266,17 +280,23 @@ check_required_env "BUILDKITE_BUILD_CHECKOUT_PATH"
 mkdir -p "$BUILDKITE_BUILD_CHECKOUT_PATH" || { log_error "Failed to create checkout path"; exit 1; }
 cd "$BUILDKITE_BUILD_CHECKOUT_PATH" || { log_error "Failed to change to checkout path"; exit 1; }
 
-log_section ":key: Configuring SSH"
+# Host keys only matter for SSH remotes; scanning port 22 for HTTPS-only
+# checkouts makes them fail whenever SSH egress is unavailable.
+if needs_ssh_host_keys; then
+  log_section ":key: Configuring SSH"
 
-# Add SSH hosts (configurable)
-SSH_HOSTS=("github.com")
-SSH_FINGERPRINTS=(
-  "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
-)
+  # Add SSH hosts (configurable)
+  SSH_HOSTS=("github.com")
+  SSH_FINGERPRINTS=(
+    "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+  )
 
-for i in "${!SSH_HOSTS[@]}"; do
-  add_ssh_host "${SSH_HOSTS[$i]}" "${SSH_FINGERPRINTS[$i]}"
-done
+  for i in "${!SSH_HOSTS[@]}"; do
+    add_ssh_host "${SSH_HOSTS[$i]}" "${SSH_FINGERPRINTS[$i]}"
+  done
+else
+  log_info "No SSH repository URLs configured, skipping SSH host key setup"
+fi
 
 log_section ":git: Starting repository checkout"
 
