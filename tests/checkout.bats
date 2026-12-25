@@ -641,3 +641,55 @@ GITEOF
   echo "Output: $output"
   [ "$status" -eq 1 ]
 }
+
+stub_failing_ssh_keyscan() {
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME"
+  cat > "$BUILDKITE_BUILD_CHECKOUT_PATH/bin/ssh-keyscan" <<STUB
+#!/usr/bin/env bash
+echo called >> "$BATS_TEST_TMPDIR/ssh-keyscan-called"
+exit 1
+STUB
+  chmod +x "$BUILDKITE_BUILD_CHECKOUT_PATH/bin/ssh-keyscan"
+}
+
+@test "HTTPS-only repositories skip SSH host key setup" {
+  stub_failing_ssh_keyscan
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_SKIP_CHECKOUT="true"
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_0_URL="https://github.com/example/repo.git"
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_0_MIRROR_URL="https://git-mirror.local/example/repo.git"
+
+  run run_plugin_hook "checkout"
+
+  echo "Output: $output"
+  [ "$status" -eq 0 ]
+  [ -d "$BUILDKITE_BUILD_CHECKOUT_PATH/.git" ]
+  [ ! -e "$BATS_TEST_TMPDIR/ssh-keyscan-called" ]
+}
+
+@test "SSH repository URLs still require the GitHub host key" {
+  stub_failing_ssh_keyscan
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_SKIP_CHECKOUT="true"
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_0_URL="https://github.com/example/repo.git"
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_1_URL="git@github.com:example/other.git"
+
+  run run_plugin_hook "checkout"
+
+  echo "Output: $output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to get host key for github.com"* ]]
+  [ -e "$BATS_TEST_TMPDIR/ssh-keyscan-called" ]
+}
+
+@test "ssh:// mirror URLs also require the GitHub host key" {
+  stub_failing_ssh_keyscan
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_SKIP_CHECKOUT="true"
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_0_URL="https://github.com/example/repo.git"
+  export BUILDKITE_PLUGIN_CUSTOM_CHECKOUT_REPOS_0_MIRROR_URL="ssh://git@github.com/example/repo.git"
+
+  run run_plugin_hook "checkout"
+
+  echo "Output: $output"
+  [ "$status" -eq 1 ]
+  [ -e "$BATS_TEST_TMPDIR/ssh-keyscan-called" ]
+}
